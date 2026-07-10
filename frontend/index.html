@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visualizador Agro Inteligente</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; font-family: 'Segoe UI', sans-serif; background: #eef2f3; }
+        #map { position: absolute; top: 0; bottom: 0; width: 100%; height: 100%; z-index: 1; }
+        
+        .controls { position: absolute; top: 20px; left: 20px; z-index: 1000; background: rgba(255, 255, 255, 0.95); padding: 20px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); width: 340px; }
+        
+        .tabs { display: flex; gap: 5px; margin-bottom: 15px; }
+        .tabs button { flex: 1; padding: 10px; cursor: pointer; border: none; border-radius: 6px; background: #e0e0e0; font-weight: bold; color: #555; transition: 0.3s; }
+        .tabs button.active { background: #1a9850; color: white; }
+
+        h3 { margin: 0 0 10px 0; font-size: 1.2em; color: #2c3e50; }
+        .slider-container { display: flex; flex-direction: column; gap: 10px; }
+        .labels { display: flex; justify-content: space-between; font-weight: bold; font-size: 1em; }
+        #ndvi-date-label { color: #1a9850; }
+        #ndvi-idx-label { color: #666; }
+        input[type=range] { width: 100%; height: 6px; border-radius: 5px; background: #ddd; outline: none; accent-color: #1a9850; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+        <div class="tabs">
+            <button id="btn-timeline" class="active" onclick="cambiarModo('timeline')">Timeline</button>
+            <button id="btn-zonificacion" onclick="cambiarModo('zonificacion')">Clustering</button>
+        </div>
+        
+        <h3 id="panel-title">Monitoreo Satelital</h3>
+        
+        <div class="slider-container" id="slider-box">
+            <div class="labels">
+                <span>Fecha: <span id="ndvi-date-label">Cargando...</span></span>
+                <span id="ndvi-idx-label">(0 / 0)</span>
+            </div>
+            <input type="range" id="ndvi-slider" min="0" max="0" value="0" disabled>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const map = L.map('map').setView([0, 0], 2);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 }).addTo(map);
+
+        let geeLayers = [];
+        let currentIdx = 0;
+        let geojsonLayer = null;
+        let modoActual = 'timeline';
+
+        function cambiarModo(modo) {
+            modoActual = modo;
+            document.getElementById('btn-timeline').classList.toggle('active', modo === 'timeline');
+            document.getElementById('btn-zonificacion').classList.toggle('active', modo === 'zonificacion');
+            requestData();
+        }
+
+        function requestData() {
+            const file = modoActual === 'timeline' ? 'ndvi_timeline.json' : 'ndvi_zonificacion.json';
+            
+            // === ARREGLO DE CACHÉ ===
+            // Le metemos un número único basado en la hora actual (?t=...) para que el navegador se vea obligado
+            // a leer el JSON nuevo modificado por Python en lugar de usar su copia vieja guardada.
+            const timestamp = new Date().getTime();
+            
+            fetch(`../output/fields/test_field/${file}?t=${timestamp}`)
+                .then(res => { if(!res.ok) throw new Error(); return res.json(); })
+                .then(data => renderMap(data))
+                .catch(() => {
+                    alert(`No se encontró el archivo de ${modoActual}. Ejecutalo primero en Python.`);
+                });
+        }
+
+        function renderMap(data) {
+            const tileUrls = data.tile_urls;
+            
+            // Limpiar capas previas
+            if (geojsonLayer) map.removeLayer(geojsonLayer);
+            geeLayers.forEach(l => map.removeLayer(l));
+            geeLayers = [];
+            
+            // === ARREGLO DE ÍNDICE ===
+            // Forzamos el reseteo del slider a 0 para que no intente buscar posiciones viejas
+            currentIdx = 0; 
+
+            map.setView(data.centroid, 14);
+            geojsonLayer = L.geoJSON(data.lote_geojson, { style: { color: "#ff7800", weight: 3, fillOpacity: 0.02 } }).addTo(map);
+
+            const sliderBox = document.getElementById('slider-box');
+            
+            if (data.tipo === 'zonificacion') {
+                document.getElementById('panel-title').textContent = "Zonificación Histórica (K-Means)";
+                sliderBox.style.display = 'none';
+                
+                const layer = L.tileLayer(tileUrls[0], { attribution: 'GEE', maxZoom: 20 }).addTo(map);
+                geeLayers.push(layer);
+            } else {
+                document.getElementById('panel-title').textContent = "Evolución Temporal NDVI";
+                sliderBox.style.display = 'flex';
+                
+                const dates = data.dates;
+                tileUrls.forEach(url => geeLayers.push(L.tileLayer(url, { maxZoom: 20 })));
+                geeLayers[0].addTo(map);
+
+                document.getElementById('ndvi-date-label').textContent = dates[0];
+                document.getElementById('ndvi-idx-label').textContent = `(1 / ${dates.length})`;
+
+                const slider = document.getElementById('ndvi-slider');
+                slider.max = dates.length - 1;
+                slider.value = 0;
+                slider.disabled = false;
+
+                slider.oninput = function() {
+                    const idx = parseInt(this.value);
+                    if (geeLayers[currentIdx]) map.removeLayer(geeLayers[currentIdx]);
+                    geeLayers[idx].addTo(map);
+                    currentIdx = idx;
+                    document.getElementById('ndvi-date-label').textContent = dates[idx];
+                    document.getElementById('ndvi-idx-label').textContent = `(${idx + 1} / ${dates.length})`;
+                };
+            }
+        }
+
+        // Carga inicial automática
+        window.onload = () => cambiarModo('timeline');
+    </script>
+</body>
+</html>
