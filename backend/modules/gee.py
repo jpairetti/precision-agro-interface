@@ -60,6 +60,13 @@ def get_collection(lote: ee.Geometry, date_start: str, date_end: str,
     )
 
 
+def add_ndvi(img: ee.Image) -> ee.Image:
+    ndvi = img.normalizedDifference(['B8', 'B4']).rename('NDVI')
+    return img.addBands(ndvi)
+
+def get_ndvi(img: ee.Image):
+    return img.select('NDVI')
+
 def mask_clouds(image):
     scl = image.select('SCL')
     return image.updateMask(

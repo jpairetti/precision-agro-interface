@@ -1,3 +1,4 @@
+from audioop import add
 import json
 import os
 
@@ -5,7 +6,7 @@ import ee
 
 from .auth import gee_initialize
 from config import OUTPUT_DIR, VIS_NDVI
-from .gee import get_lote, get_lote_geojson, get_collection, mask_clouds
+from .gee import get_lote, get_lote_geojson, get_collection, get_ndvi, mask_clouds, get_ndvi, add_ndvi
 
 
 def ndvi_timeline(geo_path: str, date_start: str, date_end: str) -> tuple[bool, dict | str]:
@@ -30,10 +31,10 @@ def ndvi_timeline(geo_path: str, date_start: str, date_end: str) -> tuple[bool, 
             continue
         seen_dates.add(date_str)
 
-        ndvi     = img.normalizedDifference(['B8', 'B4']).rename('NDVI')
-        ndvi_vis = VIS_NDVI
+        img_ndvi     = add_ndvi(img)
+        ndvi         = get_ndvi(img_ndvi)
         
-        map_id   = ndvi.clip(lote).getMapId(ndvi_vis)
+        map_id   = ndvi.clip(lote).getMapId(VIS_NDVI)
         tile_url = map_id['tile_fetcher'].url_format
         layers.append({'date': date_str, 'url': tile_url})
 
